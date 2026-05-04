@@ -19,45 +19,63 @@ def is_valid_delta_table(path: Path) -> bool:
 
 
 def create_derived_features(df: pl.LazyFrame) -> pl.LazyFrame:
-    return df.with_columns([
-        (pl.col("CRSDepTime") // 100).alias("hour"),
-        
-        pl.when(pl.col("Month").is_in([12, 1, 2])).then(pl.lit("Winter"))
-          .when(pl.col("Month").is_in([3, 4, 5])).then(pl.lit("Spring"))
-          .when(pl.col("Month").is_in([6, 7, 8])).then(pl.lit("Summer"))
-          .otherwise(pl.lit("Autumn")).alias("season"),
-          
-        (pl.col("Origin") + pl.lit("-") + pl.col("Dest")).alias("route"),
-        
-        pl.col("FlightDate").dt.weekday().alias("day_of_week"),
-    ])
+    return df.with_columns(
+        [
+            (pl.col("CRSDepTime") // 100).alias("hour"),
+            pl.when(pl.col("Month").is_in([12, 1, 2]))
+            .then(pl.lit("Winter"))
+            .when(pl.col("Month").is_in([3, 4, 5]))
+            .then(pl.lit("Spring"))
+            .when(pl.col("Month").is_in([6, 7, 8]))
+            .then(pl.lit("Summer"))
+            .otherwise(pl.lit("Autumn"))
+            .alias("season"),
+            (pl.col("Origin") + pl.lit("-") + pl.col("Dest")).alias("route"),
+            pl.col("FlightDate").dt.weekday().alias("day_of_week"),
+        ]
+    )
 
 
 def clean_and_transform(lf: pl.LazyFrame) -> pl.LazyFrame:
     return (
-        lf
-        .filter((pl.col("Cancelled") == 0) & (pl.col("Diverted") == 0))
+        lf.filter((pl.col("Cancelled") == 0) & (pl.col("Diverted") == 0))
         .filter(pl.col("ArrDelay").is_not_null())
-        .filter(pl.col("ArrDelay").abs() < 1440) 
-        
+        .filter(pl.col("ArrDelay").abs() < 1440)
         .pipe(create_derived_features)
-        
-        .select([
-            "Year", "Month", "DayofMonth", "DayOfWeek", "FlightDate",
-            "Origin", "Dest", "IATA_Code_Marketing_Airline",
-            "CRSDepTime", "CRSArrTime", "Distance",
-            "DepDelay", "ArrDelay",
-            "hour", "season", "route", "day_of_week"
-        ])
-        
-        .with_columns([
-            pl.col("Year", "Month", "DayofMonth", "DayOfWeek", "hour", "day_of_week").cast(pl.Int64),
-            pl.col("FlightDate").cast(pl.Date),
-            pl.col("Origin", "Dest", "IATA_Code_Marketing_Airline", "season", "route").cast(pl.String),
-            pl.col("CRSDepTime", "CRSArrTime").cast(pl.Int64),
-            pl.col("Distance", "DepDelay", "ArrDelay").cast(pl.Float64),
-        ])
-        
+        .select(
+            [
+                "Year",
+                "Month",
+                "DayofMonth",
+                "DayOfWeek",
+                "FlightDate",
+                "Origin",
+                "Dest",
+                "IATA_Code_Marketing_Airline",
+                "CRSDepTime",
+                "CRSArrTime",
+                "Distance",
+                "DepDelay",
+                "ArrDelay",
+                "hour",
+                "season",
+                "route",
+                "day_of_week",
+            ]
+        )
+        .with_columns(
+            [
+                pl.col(
+                    "Year", "Month", "DayofMonth", "DayOfWeek", "hour", "day_of_week"
+                ).cast(pl.Int64),
+                pl.col("FlightDate").cast(pl.Date),
+                pl.col(
+                    "Origin", "Dest", "IATA_Code_Marketing_Airline", "season", "route"
+                ).cast(pl.String),
+                pl.col("CRSDepTime", "CRSArrTime").cast(pl.Int64),
+                pl.col("Distance", "DepDelay", "ArrDelay").cast(pl.Float64),
+            ]
+        )
         .sort(["Year", "Month", "DayofMonth", "Origin", "Dest"])
     )
 
@@ -74,7 +92,9 @@ def write_silver_merge(source_path: Path, target_path: Path) -> int:
     arrow_table = df_silver.to_arrow()
 
     if not is_valid_delta_table(target_path):
-        logger.info(f"Таблица {target_path} не найдена или повреждена. Создаём новую...")
+        logger.info(
+            f"Таблица {target_path} не найдена или повреждена. Создаём новую..."
+        )
         write_deltalake(
             table_or_uri=str(target_path),
             data=arrow_table,
