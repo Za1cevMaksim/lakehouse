@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.10.0
+    container_name: mlflow_server
+    ports:
+      - "5000:5000"
+    environment:
+      - MLFLOW_HOST=0.0.0.0
+    volumes:
+      - ./mlruns:/mlruns
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri sqlite:////mlruns/mlflow.db
+      --default-artifact-root file:///mlruns/artifacts
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  lakehouse-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: lakehouse_app
+    depends_on:
+      - mlflow 
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./mlruns:/app/mlruns
+    command: >
+      bash -c "
+        echo 'Ожидание запуска MLflow' &&
+        until curl -f http://mlflow:5000 >/dev/null 2>&1; do
+          echo '  ... MLflow ещё не готов, ждём 2 сек' && sleep 2;
+        done &&
+        echo 'MLflow доступен' &&
+        echo 'Запуск Bronze layer' && python -m src.bronze.loader &&
+        echo 'Запуск Silver layer' && python -m src.silver.transform &&
+        echo 'Запуск Gold layer' && python -m src.gold.aggregates &&
+        echo 'Запуск ML pipeline' && python -m src.ml.train &&
+        echo 'Все этапы завершены' || { echo 'Ошибка в пайплайне'; exit 1; }
+      "
+    healthcheck:
+      test: ["CMD", "python", "-c", "import polars; print('OK')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  mlruns:
